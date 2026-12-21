@@ -1,0 +1,20 @@
+<!doctype html><html lang="en-GB"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>NU London · St Katharine Docks</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e5e9e8;color:#1b2d33;font:14px system-ui;display:flex;flex-direction:column;height:100dvh}header,footer{display:flex;align-items:center;gap:10px;padding:10px 18px;background:#faf9f5;flex-wrap:wrap}h1{font:21px Georgia;margin:0 auto 0 0}select,button{font:inherit;color:inherit;background:#fff;border:1px solid #a1acaa;padding:6px 9px;cursor:pointer;min-height:34px;max-width:100%}button:hover,select:hover,button[aria-pressed=true]{background:#244b51;color:white}main{min-height:0;position:relative;flex:1}canvas{position:absolute;width:100%;height:100%;touch-action:none}#load{position:absolute;top:45%;width:100%;text-align:center}footer{font-size:12px;color:#495e62;justify-content:space-between}a{color:inherit}#back{position:absolute;right:15px;top:15px}body.full :is(header,footer),body:not(.full) #back{display:none}*:focus-visible{outline:3px solid #9b4f11;outline-offset:1px}
+#projection{width:145px}#poses{width:min(26vw,355px);min-width:0}
+@media(max-width:1190px){
+header{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto auto}
+h1{grid-column:1/5;font-size:19px}#full{grid-row:1;grid-column:5}
+#poses{width:100%}header,footer{padding:6px 10px;gap:5px}footer span:first-child{display:none}}
+@media(max-width:665px){
+header{grid-template-columns:minmax(0,1fr) auto auto auto}h1{font-size:clamp(14px,4.5vw,18px);grid-column:1/4}
+#poses{grid-column:1/-1}#full{grid-column:4}#projection{width:100%}button,select{font-size:13px;padding:4px}
+footer{font-size:11px}}
+@media(max-height:455px){footer{display:none}}
+@media(max-height:455px) and (min-width:566px){
+header{display:flex;flex-wrap:nowrap}h1{display:none}#poses{flex:1}#projection{width:137px}}
+</style>
+<header><h1>NU London · St Katharine Docks</h1><select id="poses" aria-label="Viewpoint"></select><select id="projection" aria-label="Projection"><option value="perspective">3D perspective</option><option value="ortho">Orthographic</option><option value="plan">Plan view</option></select><button id="light">Dusk</button><button id="smooth" aria-pressed="false" title="Use fewer pixels and turn off screen-space contact shadows. Geometry, textures and reflections stay on.">Smooth</button><button id="reset">Reset</button><button id="full">Expand</button></header>
+<main><canvas tabindex="0" aria-label="Interactive exterior model. Drag to orbit, right-drag to pan and scroll to zoom. Use the arrow keys to pan."></canvas><div id="load" role="status">Loading the waterfront…</div><button id="back">Restore</button></main>
+<footer><span>Drag to orbit · Right-drag to pan · Scroll to zoom · Double-click to focus</span><span>2023–26 study · <a href="evidence.html" target="_blank">Evidence and limitations</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></span></footer>
+<script type="importmap">{"imports":{"three":"./three.module.js"}}</script><script type="module" src="view.js"></script></html>
