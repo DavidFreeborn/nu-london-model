@@ -12,7 +12,11 @@ const layers=Object.fromEntries(Object.entries(levels).map(([name,y])=>[name,{
 const reflectable=new Map(),surfaces=[]
 export function registerSurface(o){
   const m=o.material,k=m.name,l=layers[k],g=o.geometry
+  if(k==='glass'||k==='clear')collectPanes(g)
   if(l){
+    // A simple water colour in the glass avoids recursive mirror passes.
+    const water=new T.Mesh(g,new T.MeshLambertMaterial({color:0x406877,side:T.DoubleSide,clippingPlanes:[section]}))
+    water.visible=false;basin.add(water);paneWater.push(water)
     const index=g.getIndex(),attr=g.attributes.position
     for(let i=0;i<index.count;i+=3)l.triangles.push([0,1,2].map(j=>new T.Vector3().fromBufferAttribute(attr,index.getX(i+j))))
     return
@@ -162,4 +166,90 @@ export function waterMaterial(m,k){
   }
   // The uniforms carry a different projected image for each surface.
   m.customProgramCacheKey=()=>k
+}
+
+
+// A reflected camera is valid only on its own plane. Reuse the static
+// low-cost waterfront scene, clipping everything behind the glass.
+const paneWater=[],panes=new Map(), mirrors=Array.from({length:2},()=>({
+ target:new T.WebGLRenderTarget(896,600,{type:T.HalfFloatType}),
+ projection:new T.Matrix4(),plane:new T.Vector4(0,0,0,1000)
+}))
+export const paneUniforms={paneBlend:{value:new T.Vector2()}}
+mirrors.forEach(({target,projection,plane},i)=>{
+ paneUniforms['paneImage'+i]={value:target.texture}
+ paneUniforms['paneProjection'+i]={value:projection}
+ paneUniforms['panePlane'+i]={value:plane}
+})
+function collectPanes(g){
+ const pos=g.attributes.position,index=g.index
+ const tri=new T.Triangle(),n=new T.Vector3()
+ for(let i=0;i<index.count;i+=3){
+   tri.setFromAttributeAndIndices(pos,index.getX(i),index.getX(i+1),index.getX(i+2))
+   tri.getNormal(n)
+   const area=tri.getArea()
+   if(Math.abs(n.y)>.02||area<.003)continue
+   n.y=0;n.normalize()
+   if((Math.abs(n.x)>.5?n.x:n.z)<0)n.negate()
+   const center=tri.getMidpoint(new T.Vector3()),d=-n.dot(center)
+   const key=Math.round(n.x*250)+','+Math.round(n.z*250)+','+Math.round(d*10)
+   if(!panes.has(key))panes.set(key,{plane:new T.Plane(n.clone(),d),parts:[]})
+   panes.get(key).parts.push({center,area,radius:Math.sqrt(area)})
+ }
+}
+const direction=new T.Vector3(),line=new T.Vector3(),point=new T.Vector3()
+export function reflectPanes(r,cam,smooth){
+ const visiblePlanes=[]
+ cam.getWorldDirection(direction)
+ const lens=cam.projectionMatrix.elements[5]
+ for(const group of panes.values()){
+   const {plane,parts}=group
+   const distance=Math.abs(plane.distanceToPoint(cam.position))
+   let score=0
+   for(const {center,area,radius} of parts){
+     line.subVectors(center,cam.position)
+     const depth=line.dot(direction)
+     if(depth<=0||depth>155)continue
+     point.copy(center).applyMatrix4(vp)
+     const scale=cam.isOrthographicCamera?lens:lens/depth
+     const margin=Math.max(Math.abs(point.x),Math.abs(point.y))
+     if(margin>1.05+radius*scale)continue
+     const cosine=cam.isOrthographicCamera?Math.abs(direction.dot(plane.normal)):distance/line.length()
+     score+=area*scale*scale*cosine/(1+margin*margin)*(1-T.MathUtils.smoothstep(margin,.84,1.05+radius*scale))
+   }
+   if(score>.006)visiblePlanes.push({plane,score})
+ }
+ visiblePlanes.sort((a,b)=>b.score-a.score)
+ r.localClippingEnabled=true
+ for(const water of paneWater)water.visible=true
+ const budget=smooth?1:2
+ const cutoff=visiblePlanes[budget]?.score??.006
+ for(const [i,mirror] of mirrors.entries()){
+   const {projection,plane,target}=mirror
+   plane.set(0,0,0,1000)
+   const weight=i<budget&&visiblePlanes[i]?T.MathUtils.smoothstep(visiblePlanes[i].score-cutoff,0,.018):0
+   paneUniforms.paneBlend.value.setComponent(i,weight)
+   if(!weight)continue
+   section.copy(visiblePlanes[i].plane)
+   if(section.distanceToPoint(cam.position)<0)section.negate()
+   const n=section.normal
+   plane.set(n.x,n.y,n.z,section.constant)
+   const m=cam.clone()
+   m.position.addScaledVector(n,-2*section.distanceToPoint(cam.position))
+   m.up.setFromMatrixColumn(cam.matrixWorld,1).reflect(n)
+   m.lookAt(point.copy(m.position).add(line.copy(direction).reflect(n)))
+   m.updateMatrixWorld()
+   projection.multiplyMatrices(m.projectionMatrix,m.matrixWorldInverse)
+   visible.setFromProjectionMatrix(projection)
+   section.constant-=.025
+   for(const o of surfaces){
+     const box=o.geometry.boundingBox
+     point.set(n.x>0?box.max.x:box.min.x,0,n.z>0?box.max.z:box.min.z)
+     o.visible=section.distanceToPoint(point)>0&&visible.intersectsBox(box)
+   }
+   r.setRenderTarget(target);r.render(basin,m)
+ }
+ for(const water of paneWater)water.visible=false
+ section.setComponents(0,1,0,0)
+ r.setRenderTarget(null);r.localClippingEnabled=false
 }

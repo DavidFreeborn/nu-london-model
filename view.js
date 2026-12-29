@@ -2,9 +2,9 @@ import * as T from 'three'
 import {OrbitControls} from './OrbitControls.js'
 import {GLTFLoader} from './GLTFLoader.js'
 import {HDRLoader} from './HDRLoader.js'
-import {paint,decorate,mode,registerLights,updateDepth,depthPoint} from './light.js'
-import {registerSurface,reflect,clearReflections,configureLight,waterMaterial} from './basin.js'
-import {cameras} from './cameras.js'
+import {paint,decorate,mode,registerLights,updateDepth,depthPoint} from './light.js?v=6fcfa1d18ead'
+import {registerSurface,reflect,reflectPanes,paneUniforms,clearReflections,configureLight,waterMaterial} from './basin.js?v=6fcfa1d18ead'
+import {cameras} from './cameras.js?v=6fcfa1d18ead'
 const $=s=>document.querySelector(s),canvas=$('canvas'),panel=$('main'),poses=$('#poses')
 const scene=new T.Scene(),renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'})
 const perspective=new T.PerspectiveCamera(45,1,.067,1600),parallel=new T.OrthographicCamera(-1,1,1,-1,.38,1600)
@@ -24,15 +24,23 @@ renderer.setPixelRatio(Math.min(devicePixelRatio,1.75));renderer.shadowMap.enabl
 const key=new T.DirectionalLight(0xfff1dd,2.5),fill=new T.HemisphereLight(0xc1dbff,0xffefd8,1)
 scene.add(key,key.target,fill)
 key.castShadow=true; key.shadow.mapSize.setScalar(4096);key.shadow.normalBias=.026;key.shadow.bias=-.000085
-const tex={},mat={},glazing=[],water=[],omit=[]
+const tex={},mat={},water=[],omit=[]
 const cube=new T.WebGLCubeRenderTarget(512,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})
+let probeDusk
 const probe=new T.CubeCamera(.25,550,cube)
 let dusk=false,loaded=false,frame=0,sky,active,model
 const vec=([x,y,z])=>new T.Vector3(x,z,-y)
 const frustum=new T.Frustum(),matrix=new T.Matrix4(),batches=[]
 function paintStudy(whole=false){
+ // Keep the near plane well in front of distant surfaces in aerial
+ // views. At close range retain clearance for the 22 cm wheel stop.
+ if(cam.isPerspectiveCamera){
+   const near=Math.max(.14,Math.min(16,(cam.position.y-36)*.4))
+   if(cam.near!==near){cam.near=near;cam.updateProjectionMatrix()}
+ }
  if(!old){
    reflect(renderer,cam,whole)
+   reflectPanes(renderer,cam,smooth)
    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
    for(const o of batches)o.layers.mask=frustum.intersectsBox(o.geometry.boundingBox)?1:0
  }
@@ -46,7 +54,7 @@ function resize(size){
  const w=panel.clientWidth,h=panel.clientHeight,aspect=w/h;if(!w||!h)return
  // One constant sample density per mode. Never swap geometry, shadows or
  // reflection maps as the wheel turns. The framing is in CSS pixels.
- const density=Math.min(devicePixelRatio,1.75)
+ const density=Math.min(devicePixelRatio,1.75,Math.sqrt(3000000/(w*h)))
  const ratio=smooth?Math.min(density,Math.max(.41,Math.sqrt(930000/(w*h)))):density
  renderer.setDrawingBufferSize(w,h,ratio)
  if(cam.isOrthographicCamera){
@@ -74,13 +82,17 @@ function weather(){
  }
  if(loaded&&!old){
    configureLight(scene,key,fill)
-   const pos=vec(active[2]).lerp(vec(active[3]),.53)
-   if(q==='river'||q==='eastbank')pos.lerp(controls.target,.46)
-   pos.y=Math.min(pos.y,9)
-   probe.position.copy(pos)
-   for(const o of [...glazing,...water])o.visible=false
-   probe.update(renderer,scene)
-   for(const o of [...glazing,...water])o.visible=true
+   // One probe was moved to the selected camera's neighbourhood and reused
+   // for every pane. It could show an unrelated facade through a rear wall.
+   // Capture distant light only, once per lighting state.
+   if(probeDusk!==dusk){
+      const skyOnly=new T.Scene()
+      skyOnly.background=scene.background
+      skyOnly.backgroundIntensity=scene.backgroundIntensity
+      skyOnly.backgroundRotation.copy(scene.backgroundRotation)
+      probe.update(renderer,skyOnly)
+      probeDusk=dusk
+   }
  }
  $('#light').textContent=dusk?'Daylight':'Dusk';$('#light').setAttribute('aria-pressed',String(dusk));draw()
 }
@@ -285,15 +297,27 @@ async function material(k,p){
     m.transparent=true;m.opacity=k==='glass'?.827:.54;m.depthWrite=false;m.forceSinglePass=true;m.roughness=.25;m.metalness=.067;m.envMapIntensity=.81
     m.color.set(k==='glass'?0x58707b:0x728493)
     // Fresnel-weighted sky reflection on the outer face and low-angle visibility of the recess.
-    m.onBeforeCompile=s=>{s.uniforms.probeTex={value:cube.texture};
+    m.onBeforeCompile=s=>{s.uniforms.probeTex={value:cube.texture};Object.assign(s.uniforms,paneUniforms);
        s.vertexShader='varying vec3 glassXYZ; varying vec2 windowSeed;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nglassXYZ=position;windowSeed=uv;')
-       s.fragmentShader='varying vec3 glassXYZ; varying vec2 windowSeed; uniform samplerCube probeTex;\n'+s.fragmentShader.replace('#include <opaque_fragment>',`
+       s.fragmentShader='varying vec3 glassXYZ; varying vec2 windowSeed; uniform samplerCube probeTex; uniform vec2 paneBlend; uniform sampler2D paneImage0,paneImage1; uniform vec4 panePlane0,panePlane1; uniform mat4 paneProjection0,paneProjection1;\n'+s.fragmentShader.replace('#include <opaque_fragment>',`
        vec3 eye=isOrthographic?vec3(0.,0.,1.):normalize(vViewPosition);
        vec3 refl=reflect(-eye,normal);
        vec3 wr=inverseTransformDirection(refl,viewMatrix);
        float F=pow(1.-abs(dot(eye,normal)),3.);
        float high=smoothstep(-.12,.2,wr.y);
        vec3 incident=textureLod(probeTex,wr,2.25).rgb;
+       vec4 pos=vec4(glassXYZ,1.);
+       vec3 face=inverseTransformDirection(normal,viewMatrix);
+       float localWeight=0.;
+       if(abs(dot(pos,panePlane0))<.075&&abs(dot(face,panePlane0.xyz))>.9999){
+          vec4 clip=paneProjection0*pos;
+          localWeight=paneBlend[0];
+          incident=mix(incident,texture2D(paneImage0,.5+.5*clip.xy/clip.w).rgb,localWeight);
+       }else if(abs(dot(pos,panePlane1))<.075&&abs(dot(face,panePlane1.xyz))>.9999){
+          vec4 clip=paneProjection1*pos;
+          localWeight=paneBlend[1];
+          incident=mix(incident,texture2D(paneImage1,.5+.5*clip.xy/clip.w).rgb,localWeight);
+       }
        float u=.9294766*(glassXYZ.x-1.)+.3688811*(glassXYZ.z+1.5);
        float v=.3688811*(glassXYZ.x-1.)-.9294766*(glassXYZ.z+1.5);
        bool lit=totalEmissiveRadiance.r>.2;
@@ -303,11 +327,14 @@ async function material(k,p){
          exposure*=.81-.173*cos(6.283*(vertical-.145))+.046*cos(1.17*u);
        }
        vec3 tint=mix(vec3(1.,.83,.64),vec3(.86,1.06,1.32),windowSeed.y);
-       outgoingLight=mix(outgoingLight*exposure*tint,incident*vec3(.61,.747,.81),(lit?.155:.207)+.256*F);
+       outgoingLight=mix(outgoingLight*exposure*tint,incident*vec3(.72,.84,.93),(lit?.155:.28)+localWeight*(lit?.12:.22)+.30*F);
        diffuseColor.a=min(.978,diffuseColor.a+.125*F+.054*high);
        #include <opaque_fragment>`)}
  }
  if(k==='dock'||k==='chamber'||k==='river')waterMaterial(m,k)
+ if(['slate','clay','innRoof','roof','lead','roofwalk','roofdry','roofwear','devonCourses'].includes(k)){
+    m.roughness=.94;m.roughnessMap=null;m.metalness=0;m.envMapIntensity=.30
+ }
  if(k==='bowlWater'){m.roughness=.19;m.metalness=.138;m.envMapIntensity=.91}
  decorate(m,k);return m
 }
@@ -315,7 +342,7 @@ async function loadModel(){
  const loader=new GLTFLoader()
  if(old)return loader.loadAsync('original.glb')
  const parts=await Promise.all([1,2,3,4].map(async number=>{
-    const response=await fetch('london-'+number+'.bin')
+    const response=await fetch('london-'+number+'.bin?v=6fcfa1d18ead')
     if(!response.ok)throw new Error('Could not load model part '+number)
     return response.blob()
  }))
@@ -325,8 +352,8 @@ async function loadModel(){
 async function start(){
  if(query.has('clean'))document.body.classList.add('full')
  if(query.has('clean'))$('#back').style.display='none'
- registerLights(await (await fetch('lamps.json')).json())
- const pal=await (await fetch('palette.json')).json()
+ registerLights(await (await fetch('lamps.json?v=6fcfa1d18ead')).json())
+ const pal=await (await fetch('palette.json?v=6fcfa1d18ead')).json()
  const [asset,hdr]=await Promise.all([loadModel(),new HDRLoader().loadAsync('kloppenheim_06_puresky_1k.hdr'),old?null:Promise.all(Object.entries(pal).map(([k,p])=>material(k,p)))])
  sky=hdr;sky.mapping=T.EquirectangularReflectionMapping;scene.background=scene.environment=sky;scene.backgroundBlurriness=.035
  model=asset.scene
@@ -336,7 +363,6 @@ async function start(){
     if(!old){o.material=mat[k];o.geometry.computeBoundingBox();batches.push(o)}
     if(k.startsWith('spray')||['net','chamber','dock','clear','glass','river'].includes(k))omit.push(o)
     o.receiveShadow=true;o.castShadow=!['net','glass','clear','river','chamber','dock'].includes(k)
-    if(k==='glass'||k==='clear')glazing.push(o)
     if(k==='river'||k==='chamber'||k==='dock')water.push(o)
  })
  scene.add(model);model.updateMatrixWorld(true)
@@ -349,6 +375,6 @@ async function start(){
  loaded=true;go(location.hash.slice(1)||'turn');paintStudy()
  $('#load').hidden=true
  window.study={go,get cam(){return cam},scene,renderer,controls,weather,light(b){if(dusk!==b){dusk=b;weather()}},get active(){return active},cameras}
- if(query.has('inspect'))study.inspect={paintStudy,depthPoint,pointAt,height,clearReflections}
+ if(query.has('inspect'))study.inspect={paintStudy,depthPoint,pointAt,height,clearReflections,glassCube:cube,paneUniforms}
 }
 start().catch(e=>{$('#load').textContent='Could not open this study. '+e.message;console.error(e)})

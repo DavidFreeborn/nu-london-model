@@ -46,11 +46,12 @@ float valueNoise(vec2 p){
     return mix(mix(rnd(i),rnd(i+vec2(1,0)),f.x),mix(rnd(i+vec2(0,1)),rnd(i+1.),f.x),f.y);
 }
 float contactShade(vec3 n,vec3 p){
-    vec2 q=gl_FragCoord.xy,dir=vec2(cos(6.283*rnd(q)),sin(6.283*rnd(q)));
+    vec2 q=gl_FragCoord.xy,dir=vec2(cos(6.283*rnd(floor(q*.5))),sin(6.283*rnd(floor(q*.5))));
     float radius=min(58.,.68*lens.y*resolution.y/(isOrthographic?1.:max(.2,-p.z)));
+    if(radius<1.25)return 1.;
     float acc=0.;
-    for(int j=0;j<16;j++){
-        float s=(float(j)+.5)/16.;
+    for(int j=0;j<10;j++){
+        float s=(float(j)+.5)/10.;
         vec2 st=(q+dir*(1.+radius*s*s))/resolution;
         float d=texture2D(zBuffer,st).x;
         float z=isOrthographic?mix(clipNear,1600.,d):clipNear/(1.-d*(1.-clipNear/1600.));
@@ -60,7 +61,7 @@ float contactShade(vec3 n,vec3 p){
         acc+=max(0.,dot(delta,n)/(l+.0001)-.088-.002/(l+.005))*(1.-smoothstep(.24,1.33,l));
         dir=mat2(-.7374,.6755,-.6755,-.7374)*dir;
     }
-    return max(.35,1.-acc*.126);
+    return 1.-min(.65,acc*.2016)*smoothstep(1.25,4.,radius);
 }
 `+s.fragmentShader.replace('#include <opaque_fragment>',`
     if(contact)outgoingLight*=contactShade(nonPerturbedNormal,-vViewPosition);
@@ -92,6 +93,19 @@ float contactShade(vec3 n,vec3 p){
         outgoingLight=mix(outgoingLight,outgoingLight*vec3(.34,.83,.38)+vec3(.007,.017,.006)*seepage,green);
         outgoingLight*=.595+.69*seepage;
       `:''}
+    `:''}
+    ${k==='gategrit'?`
+      // Fine mineral aggregate, faded tyre tracks and a softer surface at distance.
+      vec2 road=survey.xz;
+      float grain=(valueNoise(road*101.)-.5)*.45*(1.-smoothstep(.32,1.55,length(fwidth(road))*101.));
+      float mottling=(valueNoise(road*11.)-.5)*.19+(valueNoise(road*.81)-.5)*.14;
+      outgoingLight*=1.+grain+mottling;
+    `:''}
+    ${['roofwalk','roofdry','roofwear'].includes(k)?`
+      vec2 roofXY=survey.xz;
+      float seams=valueNoise(roofXY*vec2(.57,3.1));
+      float staining=.38*valueNoise(roofXY*.47)+.37*valueNoise(roofXY*3.82)+.25*seams;
+      outgoingLight*=mix(vec3(.70,.65,.61),vec3(1.14,1.10,1.06),smoothstep(.18,.9,staining));
     `:''}
     if(evening){
       vec3 N=inverseTransformDirection(nonPerturbedNormal,viewMatrix);
