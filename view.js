@@ -421,12 +421,18 @@ function correctFrontage(mesh,k){
 
 // Match the full-detail quay tree at (9.10,42.25), including all its timber
 // and alpha-tested leaf layers. Instance it in the bed behind the railings.
-// The three positions and crown sizes are estimates, in model metres.
+// The positions and crown sizes are estimates, in model metres.
 function plantFrontage(root){
  const trees=[
   [-3.57,44.26, .39,.60, .18],
   [ .08,43.49, .55,.86, 2.83],
-  [4.52,42.68, .63,.77, 4.53]
+  [4.52,42.68, .63,.77, 4.53],
+  // Return along the bend to the east end of the white building.
+  [13.36, 40.89, 0.64, 0.83, 1.43],
+  [17.24, 39.14, 0.54, 0.71, 5.52],
+  [20.92, 36.73, 0.66, 0.9, 3.48],
+  [24.57, 34.02, 0.59, 0.79, 0.73],
+  [28.02, 31.46, 0.49, 0.65, 2.34]
  ]
  const groups=new Map(),origin=new T.Vector3(9.1,1.33,-42.25)
  const region=new T.Box3(new T.Vector3(5.35,1,-46),new T.Vector3(12.85,9.5,-38.5))
