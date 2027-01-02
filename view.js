@@ -3,7 +3,7 @@ import {OrbitControls} from './OrbitControls.js'
 import {GLTFLoader} from './GLTFLoader.js'
 import {HDRLoader} from './HDRLoader.js'
 import {paint,decorate,mode,registerLights,updateDepth,depthPoint} from './light.js?v=6fcfa1d18ead'
-import {registerSurface,reflect,reflectPanes,paneUniforms,clearReflections,configureLight,waterMaterial} from './basin.js?v=6fcfa1d18ead'
+import {registerSurface,reflect,reflectPanes,paneUniforms,clearReflections,configureLight,waterMaterial} from './basin.js?v=clear-frontage-1'
 import {cameras} from './cameras.js?v=6fcfa1d18ead'
 const $=s=>document.querySelector(s),canvas=$('canvas'),panel=$('main'),poses=$('#poses')
 const scene=new T.Scene(),renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'})
@@ -42,7 +42,7 @@ function paintStudy(whole=false){
    reflect(renderer,cam,whole)
    reflectPanes(renderer,cam,smooth)
    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse))
-   for(const o of batches)o.layers.mask=frustum.intersectsBox(o.geometry.boundingBox)?1:0
+   for(const o of batches)o.layers.mask=frustum.intersectsBox(o.isInstancedMesh?o.boundingBox:o.geometry.boundingBox)?1:0
  }
  if(cam.isOrthographicCamera)scene.background=new T.Color(dusk?0x263546:0xafbbc1)
  paint(renderer,scene,cam,omit,smooth)
@@ -74,7 +74,7 @@ function weather(){
  key.intensity=dusk?.22:2.02;fill.intensity=dusk?.56:.87
  key.color.set(dusk?0xd4dcff:0xfff0d6);scene.backgroundIntensity=dusk?.12:.68;scene.backgroundRotation.y=dusk?-1.53:0;scene.environmentIntensity=dusk?.155:.61
  renderer.toneMappingExposure=dusk?.94:1.04
- scene.fog=new T.FogExp2(dusk?0x526884:0xc9dadd,.00118)
+ scene.fog=dusk?new T.FogExp2(0x526884,.00118):null
  for(const [k,m] of Object.entries(mat)){
     if(k==='indoor'||k==='lamp')m.emissiveIntensity=dusk?(k==='lamp'?4.4:1.63):k==='lamp'?.19:.31
     if(k==='glass'){m.emissive.set(dusk?0xffd393:0x000000);m.emissiveIntensity=dusk?1.16:0;m.opacity=dusk?.91:.827}
@@ -360,11 +360,12 @@ async function start(){
  if(old)model.position.set(-523.074462890625,0,-47.832736969)
  model.traverse(o=>{if(!o.isMesh)return
     let k=o.material.name
-    if(!old){o.material=mat[k];o.geometry.computeBoundingBox();batches.push(o)}
+    if(!old){o.geometry.computeBoundingBox();correctFrontage(o,k);o.material=mat[k];batches.push(o)}
     if(k.startsWith('spray')||['net','chamber','dock','clear','glass','river'].includes(k))omit.push(o)
     o.receiveShadow=true;o.castShadow=!['net','glass','clear','river','chamber','dock'].includes(k)
     if(k==='river'||k==='chamber'||k==='dock')water.push(o)
  })
+ if(!old)plantFrontage(model)
  scene.add(model);model.updateMatrixWorld(true)
  if(!old)model.traverse(o=>{
     // All vertex transforms here are static. Reuse the world matrix across
@@ -378,3 +379,100 @@ async function start(){
  if(query.has('inspect'))study.inspect={paintStudy,depthPoint,pointAt,height,clearReflections,glassCube:cube,paneUniforms}
 }
 start().catch(e=>{$('#load').textContent='Could not open this study. '+e.message;console.error(e)})
+
+// Local coordinates of the definitive Tower Walk frontage (east, up, south).
+// Corrections run once before registration with the reflection and shadow passes.
+function correctFrontage(mesh,k){
+ const g=mesh.geometry,p=g.attributes.position,b=g.boundingBox
+ if(!b||b.min.x>4||b.max.x< -22||b.min.z> -38||b.max.z< -47||b.min.y>3.4)return
+ const foliage=/^spray/.test(k)
+ if(!foliage&&!['soil','iron','white','stone','painted'].includes(k))return
+ if(foliage&&b.min.x< -15&&g.index){
+  // The isolated fourteen-shrub row ran through the bench, lamp and bollard.
+  const a=g.index.array,keep=[]
+  for(let j=0;j<a.length;j+=3){
+   const i=a[j],x=p.getX(i),y=-p.getZ(i)
+   if(x> -21.3&&x< -15.1&&y>39&&y<42.2&&p.getY(i)<2.95)continue
+   keep.push(a[j],a[j+1],a[j+2])
+  }
+  if(keep.length<a.length)g.setIndex(keep)
+ }
+ let changed=false
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=-p.getZ(i),h=p.getY(i)
+  if(x< -8.75||x>=2.75||h>3.31||y<40.24||y>46.19)continue
+  if(k==='stone'&&Math.abs(h-1.409)<.001||k==='painted'&&h<1.48||k==='iron'&&h<1.46&&x< -8.35)continue
+  const wall=45.35-.0846*x,d=wall-y
+  if(d<=0||d>5.05)continue
+  // Taper the bed, including its boundary rail, to the bend in the street.
+  const inset=Math.max(0,2.75-x)*.352
+  const y2=y+inset*Math.min(1,d/4.47)
+  p.setZ(i,-y2)
+  const rgb=g.attributes.color
+  const leafCore=k==='painted'&&rgb&&rgb.getY(i)>1.15*rgb.getX(i)&&rgb.getY(i)>1.2*rgb.getZ(i)
+  if(foliage||leafCore){
+   const variety=.72+.11*Math.sin(x*2.7)+.056*Math.sin(x*5.9+y)
+   p.setY(i,1.39+(h-1.39)*variety)
+  }
+  changed=true
+ }
+ if(changed){p.needsUpdate=true;g.computeBoundingBox();g.computeBoundingSphere()}
+}
+
+// Match the full-detail quay tree at (9.10,42.25), including all its timber
+// and alpha-tested leaf layers. Instance it in the bed behind the railings.
+// The three positions and crown sizes are estimates, in model metres.
+function plantFrontage(root){
+ const trees=[
+  [-3.57,44.26, .39,.60, .18],
+  [ .08,43.49, .55,.86, 2.83],
+  [4.52,42.68, .63,.77, 4.53]
+ ]
+ const groups=new Map(),origin=new T.Vector3(9.1,1.33,-42.25)
+ const region=new T.Box3(new T.Vector3(5.35,1,-46),new T.Vector3(12.85,9.5,-38.5))
+ root.traverse(o=>{
+  if(!o.isMesh)return
+  const k=o.material.name,g=o.geometry
+  if(!['bark','spray','sprayShade','spraySun'].includes(k)||!g.index||!g.boundingBox.intersectsBox(region))return
+  const {position:p,normal:n,uv}=g.attributes,a=g.index.array
+  if(!groups.has(k))groups.set(k,{positions:[],normals:[],uvs:[],indices:[]})
+  const dst=groups.get(k),remap=new Map()
+  for(let i=0;i<a.length;i+=3){
+   const u=a[i],v=a[i+1],w=a[i+2]
+   const h=(p.getY(u)+p.getY(v)+p.getY(w))/3
+   if(h<(k==='bark'?1:3.25)||h>9.5)continue
+   if(Math.abs(p.getX(u)+p.getX(v)+p.getX(w)-27.3)>11.25||
+      Math.abs(p.getZ(u)+p.getZ(v)+p.getZ(w)+126.75)>11.25)continue
+   for(let j=i;j<i+3;j++){
+    const id=a[j]
+    if(!remap.has(id)){
+     remap.set(id,dst.positions.length/3)
+     dst.positions.push(p.getX(id)-origin.x,p.getY(id)-origin.y,p.getZ(id)-origin.z)
+     dst.normals.push(n.getX(id),n.getY(id),n.getZ(id))
+     if(uv)dst.uvs.push(uv.getX(id),uv.getY(id))
+    }
+    dst.indices.push(remap.get(id))
+   }
+  }
+ })
+ for(const [k,d] of groups){
+  if(!d.indices.length)continue
+  const g=new T.BufferGeometry()
+  g.setAttribute('position',new T.Float32BufferAttribute(d.positions,3))
+  g.setAttribute('normal',new T.Float32BufferAttribute(d.normals,3))
+  if(d.uvs.length)g.setAttribute('uv',new T.Float32BufferAttribute(d.uvs,2))
+  g.setIndex(d.indices)
+  const row=new T.InstancedMesh(g,mat[k],trees.length)
+  row.name='Devon frontage '+k
+  trees.forEach(([x,y,width,height,angle],i)=>{
+   const m=new T.Matrix4().makeRotationY(angle).scale(new T.Vector3(width,height,width))
+   row.setMatrixAt(i,m.setPosition(x,1.39,-y))
+  })
+  row.computeBoundingBox()
+  row.computeBoundingSphere()
+  row.receiveShadow=row.castShadow=true
+  if(k!=='bark')omit.push(row)
+  batches.push(row)
+  root.add(row)
+ }
+}

@@ -27,7 +27,8 @@ export function registerSurface(o){
       side:T.DoubleSide,clippingPlanes:[section]})
     reflectable.set(m,copy)
   }
-  const copy=new T.Mesh(g,reflectable.get(m));copy.matrixAutoUpdate=false;copy.matrix.copy(o.matrixWorld);copy.matrixWorld.copy(o.matrixWorld);copy.matrixWorldAutoUpdate=false
+  const copy=o.isInstancedMesh?o.clone():new T.Mesh(g)
+  copy.material=reflectable.get(m);copy.matrixAutoUpdate=false;copy.matrix.copy(o.matrixWorld);copy.matrixWorld.copy(o.matrixWorld);copy.matrixWorldAutoUpdate=false
   if(!g.boundingBox)g.computeBoundingBox()
   copy.frustumCulled=false;surfaces.push(copy);basin.add(copy)
 }
@@ -97,7 +98,7 @@ export function reflect(r,cam,whole=false){
     crop.set(2/(b-a),0,0,-(b+a)/(b-a),0,2/(d-c),0,-(d+c)/(d-c),0,0,1,0,0,0,0,1)
     visible.setFromProjectionMatrix(crop.multiply(l.projection.value))
     for(const o of surfaces){
-      const box=o.geometry.boundingBox
+      const box=o.isInstancedMesh?o.boundingBox:o.geometry.boundingBox
       o.visible=whole||(box.max.y>=h-.003&&visible.intersectsBox(box))
     }
     const t=l.target,w=t.width*.5,u=t.height*.5
@@ -243,7 +244,7 @@ export function reflectPanes(r,cam,smooth){
    visible.setFromProjectionMatrix(projection)
    section.constant-=.025
    for(const o of surfaces){
-     const box=o.geometry.boundingBox
+     const box=o.isInstancedMesh?o.boundingBox:o.geometry.boundingBox
      point.set(n.x>0?box.max.x:box.min.x,0,n.z>0?box.max.z:box.min.z)
      o.visible=section.distanceToPoint(point)>0&&visible.intersectsBox(box)
    }
